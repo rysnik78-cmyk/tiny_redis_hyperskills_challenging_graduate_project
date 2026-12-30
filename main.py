@@ -1,12 +1,75 @@
 # Write your solution here
 import socket
+from email.mime import message
+
+# Then you add the actual commands and arguments as "bulk strings."
+# Each bulk string uses this pattern:
+# $<length>\r\n<data>\r\n where <length> is how many characters are in your string,
+# and <data> is your actual command or argument.
+
+def parse_ok(message_inner):
+
+    # first letter must be '*'
+    if message_inner[0] != '*':
+        # print('1')
+        return False
+
+    message_split = message_inner.split('$')
+    # print(message_split)
+    number_of_bulk_strings = len(message_split)
+
+    if number_of_bulk_strings != 3 and 'ECHO' in message_inner:
+        return False
+    if number_of_bulk_strings != 2 and 'PING' in message_inner:
+        return False
+    if number_of_bulk_strings != 2 and 'EXIT' in message_inner:
+        return False
+
+    # checking declared number of bulk strings
+    # print(message_split[0][1:-2])
+    try:
+        message_declared_length = int(message_split[0][1:-2])
+    except ValueError:
+        # print('f2')
+        return False
+    if message_declared_length != number_of_bulk_strings - 1:
+        # print('f3')
+        return False
+
+    # checking last characters of first bulk string
+    # print(message_split[0][-2:])
+    if message_split[0][-2:] != '\r\n':
+        # print('f4')
+        return False
+
+    # checking each next bullk
+
+    for i in range(1, number_of_bulk_strings):
+        # print(message_split[i][-2:])
+        try:
+            if message_split[i][-2:] != '\r\n':
+                # print('f5')
+                return False
+        except IndexError:
+            # print('f6')
+            return False
+        bulk_split = message_split[i][:-2].split('\r\n')
+        # print(bulk_split)
+        if len(bulk_split) != 2:
+            # print('f7')
+            return False
+        try:
+            declared_length_of_command = int(bulk_split[0])
+        except ValueError:
+            return False
+        if declared_length_of_command != len(bulk_split[1]):
+            return False
 
 
 
-if __name__ == "__main__":
+    return True
 
-
-
+def main():      # Call your server handling logic here
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     # binding and listening
@@ -14,26 +77,41 @@ if __name__ == "__main__":
     server_socket.listen(5)
     # print('Server is waiting for a client...')
     # waiting for a client to connect
+
     while True:
         client_socket, client_address = server_socket.accept()
         # print('Connected by', client_address)
         # receiving the request
         data = client_socket.recv(1024)
         message = data.decode()
-        if message == '+PING\r\n':
+        # print(message)
+        if parse_ok(message):
+            message_split = message.split('\r\n')
+            # print(message_split)
+            if message_split[2] == 'PING':  # '*1\r\n$4\r\nPING\r\n':
 
-            # print('Received:', message)
-            # sending the response
-            response = '+PONG\r\n'
-            client_socket.sendall(response.encode())
-        elif message == '+EXIT\r\n':
-            break
+                # print('Received:', message)
+                # sending the response
+                response = '+PONG\r\n'
+                client_socket.sendall(response.encode())
+            elif message_split[2] == 'EXIT':  # '*1\r\n$4\r\nEXIT\r\n':
+                break
+            elif message_split[2] == 'ECHO':
+                response = '\r\n'.join(message_split[3:])
+                # response = '+' + message_split[4] + '\r\n'
+                client_socket.sendall(response.encode())
+            else:
+                response = '-Unknown command!\r\n'
+                client_socket.sendall(response.encode())
         else:
-            response = '-Unknown command!\r\n'
+            response = '-Parsing error!\r\n'
             client_socket.sendall(response.encode())
     # closing the connections
     client_socket.close()
     server_socket.close()
 
-    # Call your server handling logic here
+if __name__ == "__main__":
+    main()
+
+
 
