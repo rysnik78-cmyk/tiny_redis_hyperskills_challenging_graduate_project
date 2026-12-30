@@ -1,9 +1,9 @@
 # Write your solution here
 import socket
-# from email.mime import message
-# from idlelib.editor import keynames
 from datetime import datetime, timedelta
-
+import threading
+total_messages_lock = threading.Lock()
+stop_event = threading.Event()
 
 # Then you add the actual commands and arguments as "bulk strings."
 # Each bulk string uses this pattern:
@@ -121,61 +121,96 @@ def parse_ok(message_inner):
             return False
     return True
 
+def handle_client(client_socket, client_address):
+    # TODO nieskończone
+    print('Connected by', client_address)
+    # receiving the request
+
+    try:
+        with client_socket:
+            while True:
+                data = client_socket.recv(1024)
+                if not data:
+                    break
+                message = data.decode()
+                print(message)
+                if parse_ok(message):
+                    message_split = message.split('\r\n')
+                    # print(message_split)
+                    if message_split[2] == 'PING':  # '*1\r\n$4\r\nPING\r\n':
+
+                        # print('Received:', message)
+                        # sending the response
+                        response = '+PONG\r\n'
+                        client_socket.sendall(response.encode())
+                    elif message_split[2] == 'EXIT':  # '*1\r\n$4\r\nEXIT\r\n':
+                        stop_event.set()
+                        print(stop_event)
+                        client_socket.close()
+                        break
+                    elif message_split[2] == 'STOP':
+                        stop_event.set()
+                        break
+                    elif message_split[2] == 'ECHO':
+                        response = '\r\n'.join(message_split[3:])
+                        # response = '+' + message_split[4] + '\r\n'
+                        client_socket.sendall(response.encode())
+
+                    elif message_split[2] == 'SET' and not 'EX' in message_split:
+                        response = my_database.set(message_split[4], message_split[6])
+                        client_socket.sendall(response.encode())
+                    elif message_split[2] == 'SET' and message_split[7] == 'EX':
+                        response = my_database.set(message_split[4], message_split[6], message_split[8])
+                        client_socket.sendall(response.encode())
+                    elif message_split[2] == 'GET':
+                        response = my_database.get(message_split[4])
+                        client_socket.sendall(response.encode())
+                    elif message_split[2] == 'DEL':
+                        response = my_database.delete(message_split[4])
+                        client_socket.sendall(response.encode())
+                    else:
+                        response = '-Unknown command!\r\n'
+                        client_socket.sendall(response.encode())
+                else:
+                    response = '-Parsing error!\r\n'
+                    client_socket.sendall(response.encode())
+                # closing the connections
+                print('closing connection')
+
+    except ConnectionError:
+        print('Connection with', client_address, 'was lost')
+    # client_socket.close()
+
+
+
 def main():      # Call your server handling logic here
-    my_database = RedisDataBase()
+
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     # binding and listening
     server_socket.bind(('0.0.0.0', 6379))
     server_socket.listen(5)
-    # print('Server is waiting for a client...')
+    server_socket.settimeout(0.5)
+    print('Server is waiting for a client...')
     # waiting for a client to connect
 
-    while True:
-        client_socket, client_address = server_socket.accept()
-        # print('Connected by', client_address)
-        # receiving the request
-        data = client_socket.recv(1024)
-        message = data.decode()
-        # print(message)
-        if parse_ok(message):
-            message_split = message.split('\r\n')
-            # print(message_split)
-            if message_split[2] == 'PING':  # '*1\r\n$4\r\nPING\r\n':
 
-                # print('Received:', message)
-                # sending the response
-                response = '+PONG\r\n'
-                client_socket.sendall(response.encode())
-            elif message_split[2] == 'EXIT':  # '*1\r\n$4\r\nEXIT\r\n':
-                break
-            elif message_split[2] == 'ECHO':
-                response = '\r\n'.join(message_split[3:])
-                # response = '+' + message_split[4] + '\r\n'
-                client_socket.sendall(response.encode())
-            elif message_split[2] == 'SET' and not 'EX' in message_split:
-                response = my_database.set(message_split[4], message_split[6])
-                client_socket.sendall(response.encode())
-            elif message_split[2] == 'SET' and message_split[7] == 'EX':
-                response = my_database.set(message_split[4], message_split[6], message_split[8])
-                client_socket.sendall(response.encode())
-            elif message_split[2] == 'GET':
-                response = my_database.get(message_split[4])
-                client_socket.sendall(response.encode())
-            elif message_split[2] == 'DEL':
-                response = my_database.delete(message_split[4])
-                client_socket.sendall(response.encode())
-            else:
-                response = '-Unknown command!\r\n'
-                client_socket.sendall(response.encode())
-        else:
-            response = '-Parsing error!\r\n'
-            client_socket.sendall(response.encode())
-    # closing the connections
-    client_socket.close()
+
+    while not stop_event.is_set():
+        try:
+            client_socket, client_address = server_socket.accept()
+        except socket.timeout:
+            continue
+        client_thread = threading.Thread(
+            target=handle_client,
+            args=(client_socket, client_address),
+            daemon=True
+        )
+        client_thread.start()
     server_socket.close()
 
 if __name__ == "__main__":
+    my_database = RedisDataBase()
     main()
 
 
