@@ -7,6 +7,18 @@ from email.mime import message
 # $<length>\r\n<data>\r\n where <length> is how many characters are in your string,
 # and <data> is your actual command or argument.
 
+class RedisDataBase:
+    def __init__(self):
+        self.data = {}
+    def set(self, key, value):
+        self.data[key] = value
+    def get(self, key):
+        try:
+            value = self.data[key]
+        except KeyError:
+            return '$-1\r\n'
+        return f'${len(value)}\r\n{value}\r\n'
+
 def parse_ok(message_inner):
 
     # first letter must be '*'
@@ -24,6 +36,11 @@ def parse_ok(message_inner):
         return False
     if number_of_bulk_strings != 2 and 'EXIT' in message_inner:
         return False
+    if number_of_bulk_strings != 4 and 'SET' in message_inner:
+        return False
+    if number_of_bulk_strings != 3 and 'GET' in message_inner:
+        return False
+
 
     # checking declared number of bulk strings
     # print(message_split[0][1:-2])
@@ -64,12 +81,10 @@ def parse_ok(message_inner):
             return False
         if declared_length_of_command != len(bulk_split[1]):
             return False
-
-
-
     return True
 
 def main():      # Call your server handling logic here
+    my_database = RedisDataBase()
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     # binding and listening
@@ -99,6 +114,13 @@ def main():      # Call your server handling logic here
             elif message_split[2] == 'ECHO':
                 response = '\r\n'.join(message_split[3:])
                 # response = '+' + message_split[4] + '\r\n'
+                client_socket.sendall(response.encode())
+            elif message_split[2] == 'SET':
+                my_database.set(message_split[4], message_split[6])
+                response = '+OK\r\n'
+                client_socket.sendall(response.encode())
+            elif message_split[2] == 'GET':
+                response = my_database.get(message_split[4])
                 client_socket.sendall(response.encode())
             else:
                 response = '-Unknown command!\r\n'
