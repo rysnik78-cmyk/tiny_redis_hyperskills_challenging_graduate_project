@@ -1,6 +1,9 @@
 # Write your solution here
 import socket
-from email.mime import message
+# from email.mime import message
+# from idlelib.editor import keynames
+from datetime import datetime, timedelta
+
 
 # Then you add the actual commands and arguments as "bulk strings."
 # Each bulk string uses this pattern:
@@ -10,14 +13,39 @@ from email.mime import message
 class RedisDataBase:
     def __init__(self):
         self.data = {}
-    def set(self, key, value):
-        self.data[key] = value
+
+    def set(self, key, value, expiration_time=None):
+        if not expiration_time:
+            self.data[key] = [value, expiration_time]
+            return '+OK\r\n'
+        try:
+            seconds_to_expire = int(expiration_time)
+        except ValueError:
+            return '$-1\r\n'
+        if seconds_to_expire <= 0:
+            return '$-1\r\n'
+        counted_expiration_time = datetime.now() + timedelta(seconds=seconds_to_expire)
+        self.data[key] = [value, counted_expiration_time]
+        return '+OK\r\n'
+
     def get(self, key):
         try:
             value = self.data[key]
         except KeyError:
             return '$-1\r\n'
-        return f'${len(value)}\r\n{value}\r\n'
+        if not value[1] or value[1] > datetime.now():
+            return f'${len(value[0])}\r\n{value[0]}\r\n'
+        else:
+            self.data.pop(key)
+            return '$-1\r\n'
+
+    def delete(self, key):
+        try:
+            del self.data[key]
+        except KeyError:
+            return '$-1\r\n'
+        return '+OK\r\n'
+
 
 def parse_ok(message_inner):
 
@@ -36,11 +64,21 @@ def parse_ok(message_inner):
         return False
     if number_of_bulk_strings != 2 and 'EXIT' in message_inner:
         return False
-    if number_of_bulk_strings != 4 and 'SET' in message_inner:
-        return False
     if number_of_bulk_strings != 3 and 'GET' in message_inner:
         return False
-
+    if number_of_bulk_strings != 3 and 'DEL' in message_inner:
+        return False
+    if 'EX' in message_inner and 'SET' in message_inner:  # example:    *5\r\n$3\r\nSET\r\n$4\r\nteam\r\n$8\r\nX-Factor\r\n$2\r\nEX\r\n$1\r\n5\r\n
+        if number_of_bulk_strings != 6:
+            return False
+        try:
+            seconds_to_expire = int(message_split[5].split('\r\n')[1])
+        except ValueError:
+            return False
+        if seconds_to_expire <= 0:
+            return False
+    if number_of_bulk_strings != 4 and 'SET' in message_inner and not 'EX' in message_inner:
+        return False
 
     # checking declared number of bulk strings
     # print(message_split[0][1:-2])
@@ -115,12 +153,17 @@ def main():      # Call your server handling logic here
                 response = '\r\n'.join(message_split[3:])
                 # response = '+' + message_split[4] + '\r\n'
                 client_socket.sendall(response.encode())
-            elif message_split[2] == 'SET':
-                my_database.set(message_split[4], message_split[6])
-                response = '+OK\r\n'
+            elif message_split[2] == 'SET' and not 'EX' in message_split:
+                response = my_database.set(message_split[4], message_split[6])
+                client_socket.sendall(response.encode())
+            elif message_split[2] == 'SET' and message_split[7] == 'EX':
+                response = my_database.set(message_split[4], message_split[6], message_split[8])
                 client_socket.sendall(response.encode())
             elif message_split[2] == 'GET':
                 response = my_database.get(message_split[4])
+                client_socket.sendall(response.encode())
+            elif message_split[2] == 'DEL':
+                response = my_database.delete(message_split[4])
                 client_socket.sendall(response.encode())
             else:
                 response = '-Unknown command!\r\n'
